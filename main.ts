@@ -19,6 +19,11 @@
 //   * Shortening: after a first solution of length <= 22, the search is
 //     repeated with a decreasing length cap (21, 20, 19, ...) while the
 //     per-cube node budget lasts, keeping the shortest solution found.
+//   * Deep phase: a cube still stuck at >= 21 moves gets ONE extra attempt
+//     at best.length - 1 with a phase-1 prefix of 13 (instead of 12),
+//     funded from a global deep budget shared across the whole set.
+//   * Same-face canonicalization: adjacent turns of one face are merged
+//     (powers add mod 4) before output — exact algebra, can only shorten.
 //   * Every cube always gets a valid solving answer: the first search
 //     escalates its length cap (22 -> 24 -> 26) if it ever comes up empty.
 //
@@ -413,6 +418,14 @@ const NODES_PER_CUBE = 30000000;
 // G1 state often solves at once. Abandon an attempt past this cap and
 // move on to the next phase-1 solution.
 const P2_SUB_BUDGET = 100000;
+// Deep phase (fix M1): node budget for ONE deep attempt on a stuck cube,
+// and the GLOBAL deep budget across the whole set (both cubes stuck at
+// 21+ share it). Node-count budgets only — no clock, no randomness —
+// so the run stays deterministic. Worst case the deep phase adds
+// ~200M nodes (~7 s on this VM) to the whole set.
+const DEEP_ATTEMPT_NODES = 150000000;
+const DEEP_BUDGET_TOTAL = 200000000;
+let deepNodesUsed = 0;   // deep-phase nodes spent across the whole set
 const FIRST_MAXLEN = 22;
 
 let nodes = 0;       // nodes visited for the current cube
@@ -517,15 +530,17 @@ function dfs1(flip, twist, slice, depth, maxD1, maxLen, prevFace) {
 }
 
 // Two-phase search for a solution of at most maxLen moves.
-// Returns the move list, or null when no solution exists within maxLen
-// (with a phase-1 prefix of at most 12 moves) or the budget ran out.
-function solveMaxLen(maxLen) {
+// d1maxOpt caps the phase-1 prefix depth (default 12; the deep phase
+// passes 13). Returns the move list, or null when no solution exists
+// within maxLen (with a phase-1 prefix of at most d1max) or the budget
+// ran out.
+function solveMaxLen(maxLen, d1maxOpt) {
   aborted = false;
   const flip = flipOf(initEo);
   const twist = twistOf(initCo);
   const slice = sliceOf(initEp);
   const h1 = Math.max(FLIP_SLICE[flip * 495 + slice], TWIST_SLICE[twist * 495 + slice]);
-  const d1max = Math.min(12, maxLen);
+  const d1max = Math.min(d1maxOpt ?? 12, maxLen);
   for (let d1 = h1; d1 <= d1max; d1++) {
     const r = dfs1(flip, twist, slice, 0, d1, maxLen, -1);
     if (r) return r;
@@ -550,7 +565,48 @@ function solveCube(cube) {
     if (!s) break;
     best = s;
   }
+  // Deep phase (fix M1): stuck cubes only (best >= 21). ONE extra attempt
+  // at best.length - 1 with a phase-1 prefix of 13, funded from the
+  // global deep budget. If it finds a shorter solution, keep it and stop
+  // — do NOT chase L-2 in deep mode, do NOT run deep attempts for any
+  // other length on this cube.
+  if (best.length >= 21 && deepNodesUsed < DEEP_BUDGET_TOTAL) {
+    const allowance = Math.min(DEEP_ATTEMPT_NODES, DEEP_BUDGET_TOTAL - deepNodesUsed);
+    const startNodes = nodes;
+    nodeLimit = nodes + allowance;
+    const deep = solveMaxLen(best.length - 1, 13);
+    deepNodesUsed += nodes - startNodes;
+    if (deep) best = deep;
+  }
   return best;
+}
+
+// Same-face canonicalization (fix m1): repeatedly merge adjacent turns of
+// the same face until fixpoint. Powers add mod 4 (quarter = 1, half = 2,
+// prime = 3); a total of 0 cancels both moves, 1/2/3 becomes a single
+// move of that power. Exact algebra — same permutation, fewer tokens.
+// A merge can create a new same-face adjacency (e.g. U R R' U' -> U U'
+// -> empty), so loop until a full pass changes nothing.
+function canonicalize(moves) {
+  let arr = moves.slice();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const out = [];
+    for (const m of arr) {
+      const top = out[out.length - 1];
+      if (top !== undefined && ((top / 3) | 0) === ((m / 3) | 0)) {
+        const total = (((top % 3) + 1) + ((m % 3) + 1)) % 4;
+        out.pop();
+        if (total !== 0) out.push((((m / 3) | 0) * 3) + (total - 1));
+        changed = true;
+      } else {
+        out.push(m);
+      }
+    }
+    arr = out;
+  }
+  return arr;
 }
 
 // ---------------------------------------------------------------------------
@@ -575,6 +631,7 @@ for (const id of readdirSync(INPUT_DIR).sort()) {
   } catch (e) {
     moves = null;
   }
+  if (moves) moves = canonicalize(moves);
   const dir = join(OUTPUT_DIR, id);
   mkdirSync(dir, { recursive: true });
   chmodSync(dir, 0o755);
