@@ -405,7 +405,7 @@ let EDGE_SLICE;
 
 // Work budget: node counts, shared across one cube's attempts so the total
 // wall stays bounded and deterministic. Tune from measured timings.
-// (Measured: ~36 ns per search node on this VM, so 15M nodes is ~0.5 s
+// (Measured: ~36 ns per search node on this VM, so 30M nodes is ~1 s
 // per cube; table build is ~1 s. Total stays well inside the 60 s wall.)
 const NODES_PER_CUBE = 30000000;
 // A single phase-2 attempt may not eat the whole cube budget: one G1 state
@@ -545,7 +545,7 @@ function solveCube(cube) {
   if (!best) { nodeLimit = nodes + 5000000; best = solveMaxLen(24); }
   if (!best) { nodeLimit = nodes + 5000000; best = solveMaxLen(26); }
   if (!best) return null;
-  for (let L = best.length - 1; L >= 16; L--) {
+  for (let L = best.length - 1; L >= 14; L--) {
     const s = solveMaxLen(L);
     if (!s) break;
     best = s;
