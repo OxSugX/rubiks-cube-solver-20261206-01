@@ -47,7 +47,7 @@ falling back to `/input` and `/output`.
 
 Score **663,744** on the kit practice set (10 cubes, mean solution length
 19.8 moves), verified with the kit's `grade-local` — all 10 cubes solved,
-both executions byte-identical, slowest execution ~11 s of the 60 s wall
+both executions byte-identical, slowest execution 12.3 s of the 60 s wall
 budget.
 
 ## Files
